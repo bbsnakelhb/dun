@@ -1,0 +1,44 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布版本号 (例如 v1.1.1)"
+        required: true
+        default: "v1.1.1"
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: build
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          v="${tag#v}"
+          mkdir -p dist
+          for a in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath \
+              -ldflags "-s -w -X main.version=$v -X main.repo=${GITHUB_REPOSITORY}" \
+              -o dist/dun-linux-$a .
+          done
+          sed "s|byJoey/dun|${GITHUB_REPOSITORY}|g" install.sh > dist/install.sh
+          chmod +x dist/install.sh
+          (cd dist && sha256sum * > sha256sums.txt)
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --title "$tag" --generate-notes --target "${GITHUB_SHA}"
+          fi
